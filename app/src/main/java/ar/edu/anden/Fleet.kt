@@ -10,8 +10,26 @@ import retrofit2.http.GET
 
 data class Robot(val id: String, val sector: String, val battery: Int)
 
+/** Lo que llega de la API: entrada externa, todo puede faltar. */
+data class RobotDto(val id: String?, val sector: String?, val battery: Int?)
+
+class InvalidRoundException(reason: String) : Exception(reason)
+
 interface FleetApi {
-    @GET("fleet") suspend fun read(): List<Robot>
+    @GET("fleet") suspend fun read(): List<RobotDto?>
+}
+
+/** Valida la ronda completa: si una fila es inválida se rechaza todo. Lista vacía es válida. */
+fun validateRound(dtos: List<RobotDto?>): List<Robot> {
+    val seen = HashSet<String>()
+    return dtos.mapIndexed { index, dto ->
+        val id = dto?.id ?: throw InvalidRoundException("Fila ${index + 1}: falta id")
+        val sector = dto.sector ?: throw InvalidRoundException("$id: falta sector")
+        val battery = dto.battery ?: throw InvalidRoundException("$id: falta battery")
+        if (battery !in 0..100) throw InvalidRoundException("$id: batería $battery% fuera de 0..100")
+        if (!seen.add(id)) throw InvalidRoundException("$id: id repetido")
+        Robot(id, sector, battery)
+    }
 }
 
 class FleetStore(context: Context) : SQLiteOpenHelper(context, "anden.db", null, 1) {
@@ -56,7 +74,7 @@ class FleetRepository(context: Context) {
 
     fun local() = store.read()
     suspend fun refresh(): List<Robot> {
-        store.replace(api.read())
+        store.replace(validateRound(api.read()))
         return local()
     }
     fun close() = store.close()

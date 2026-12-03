@@ -36,6 +36,8 @@ class PanelModel(app: Application) : AndroidViewModel(app) {
                 current.update { it.copy(rows = rows, status = if (remote) "Actualización recibida" else "Copia local") }
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (invalid: InvalidRoundException) {
+                current.update { it.copy(status = "Ronda rechazada: ${invalid.message}. Se conserva la copia anterior.") }
             } catch (error: Exception) {
                 current.update { it.copy(status = "Lectura fallida. Podés reintentar.") }
             } finally {

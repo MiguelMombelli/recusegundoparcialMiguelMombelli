@@ -16,6 +16,7 @@ data class PanelState(
     val rows: List<Robot> = emptyList(),      // ronda completa
     val selectedId: String? = null,
     val lowOnly: Boolean = false,
+    val reviewed: Set<String> = emptySet(),   // ids revisados (persisten en SQLite)
     val busy: Boolean = false,
     val status: String = ""
 ) {
@@ -46,10 +47,13 @@ class PanelModel(app: Application, private val saved: SavedStateHandle) : Androi
         current.update { it.copy(busy = true) }
         viewModelScope.launch {
             try {
-                val rows = withContext(Dispatchers.IO) { if (remote) repo.refresh() else repo.local() }
+                val (rows, reviewed) = withContext(Dispatchers.IO) {
+                    (if (remote) repo.refresh() else repo.local()) to repo.reviewed()
+                }
                 current.update { s ->
                     s.copy(
                         rows = rows,
+                        reviewed = reviewed,
                         // Si la unidad seleccionada ya no está en la ronda, se cierra la ficha.
                         selectedId = s.selectedId?.takeIf { id -> rows.any { it.id == id } },
                         status = if (remote) "Actualización recibida" else "Copia local"
@@ -66,6 +70,22 @@ class PanelModel(app: Application, private val saved: SavedStateHandle) : Androi
             }
         }
     }
+    fun markReviewed(id: String) {
+        viewModelScope.launch {
+            try {
+                val reviewed = withContext(Dispatchers.IO) {
+                    repo.markReviewed(id)
+                    repo.reviewed()
+                }
+                current.update { it.copy(reviewed = reviewed) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                current.update { it.copy(status = "No se pudo marcar $id como revisada.") }
+            }
+        }
+    }
+
     override fun onCleared() { repo.close() }
 
     private companion object { const val KEY_LOW_ONLY = "lowOnly" }

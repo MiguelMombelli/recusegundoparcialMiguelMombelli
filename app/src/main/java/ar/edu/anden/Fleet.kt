@@ -32,12 +32,31 @@ fun validateRound(dtos: List<RobotDto?>): List<Robot> {
     }
 }
 
-class FleetStore(context: Context) : SQLiteOpenHelper(context, "anden.db", null, 1) {
+class FleetStore(context: Context) : SQLiteOpenHelper(context, "anden.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE fleet(id TEXT PRIMARY KEY, sector TEXT NOT NULL, battery INTEGER NOT NULL)")
         db.execSQL("INSERT INTO fleet VALUES ('DEMO-01','Taller (muestra)',68)")
+        createReviewed(db)
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // v1 -> v2: se agrega reviewed sin tocar fleet (se conserva la última copia válida).
+        if (oldVersion < 2) createReviewed(db)
+    }
+
+    /** Ids marcados como revisados. Independiente de fleet: replace() no la toca. */
+    private fun createReviewed(db: SQLiteDatabase) =
+        db.execSQL("CREATE TABLE IF NOT EXISTS reviewed(id TEXT PRIMARY KEY)")
+
+    fun readReviewed(): Set<String> = readableDatabase.rawQuery("SELECT id FROM reviewed", null).use { cursor ->
+        buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
+
+    /** Idempotente: marcar dos veces deja una sola fila. */
+    fun markReviewed(id: String) {
+        writableDatabase.insertWithOnConflict(
+            "reviewed", null, ContentValues().apply { put("id", id) }, SQLiteDatabase.CONFLICT_IGNORE
+        )
+    }
 
     fun read(): List<Robot> = readableDatabase.rawQuery(
         "SELECT id,sector,battery FROM fleet ORDER BY id", null
@@ -77,5 +96,7 @@ class FleetRepository(context: Context) {
         store.replace(validateRound(api.read()))
         return local()
     }
+    fun reviewed() = store.readReviewed()
+    fun markReviewed(id: String) = store.markReviewed(id)
     fun close() = store.close()
 }

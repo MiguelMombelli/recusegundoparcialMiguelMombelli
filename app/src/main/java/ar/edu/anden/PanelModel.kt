@@ -2,6 +2,7 @@ package ar.edu.anden
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -12,20 +13,33 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class PanelState(
-    val rows: List<Robot> = emptyList(),
-    val detail: Robot? = null,
+    val rows: List<Robot> = emptyList(),      // ronda completa
+    val selectedId: String? = null,
+    val lowOnly: Boolean = false,
     val busy: Boolean = false,
     val status: String = ""
-)
+) {
+    /** Filas que muestra la lista: el filtro solo afecta esto. */
+    val visibleRows: List<Robot> get() = if (lowOnly) rows.filter { it.battery < LOW_BATTERY } else rows
+    /** La ficha se deriva de la ronda completa, así refleja los datos actuales del id. */
+    val detail: Robot? get() = rows.firstOrNull { it.id == selectedId }
 
-class PanelModel(app: Application) : AndroidViewModel(app) {
+    companion object { const val LOW_BATTERY = 30 }
+}
+
+class PanelModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     private val repo = FleetRepository(app)
-    private val current = MutableStateFlow(PanelState())
+    private val current = MutableStateFlow(PanelState(lowOnly = saved[KEY_LOW_ONLY] ?: false))
     val state = current.asStateFlow()
 
     init { load(false) }
 
-    fun inspect(robot: Robot) = current.update { it.copy(detail = robot) }
+    fun inspect(robot: Robot) = current.update { it.copy(selectedId = robot.id) }
+
+    fun setLowOnly(value: Boolean) {
+        saved[KEY_LOW_ONLY] = value
+        current.update { it.copy(lowOnly = value) }
+    }
 
     fun load(remote: Boolean) {
         if (current.value.busy) return
@@ -33,7 +47,14 @@ class PanelModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val rows = withContext(Dispatchers.IO) { if (remote) repo.refresh() else repo.local() }
-                current.update { it.copy(rows = rows, status = if (remote) "Actualización recibida" else "Copia local") }
+                current.update { s ->
+                    s.copy(
+                        rows = rows,
+                        // Si la unidad seleccionada ya no está en la ronda, se cierra la ficha.
+                        selectedId = s.selectedId?.takeIf { id -> rows.any { it.id == id } },
+                        status = if (remote) "Actualización recibida" else "Copia local"
+                    )
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (invalid: InvalidRoundException) {
@@ -46,4 +67,6 @@ class PanelModel(app: Application) : AndroidViewModel(app) {
         }
     }
     override fun onCleared() { repo.close() }
+
+    private companion object { const val KEY_LOW_ONLY = "lowOnly" }
 }
